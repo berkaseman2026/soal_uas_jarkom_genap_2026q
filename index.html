@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kuis Jaringan Komputer</title>
+<style>
+:root{font-family:Arial,sans-serif;color:#222}
+*{box-sizing:border-box}
+body{background:#f5f5f5;text-align:center;padding:20px;margin:0}
+h1{cursor:pointer;color:#333;font-size:clamp(1.5rem,4vw,2.2rem)}
+#timer{font-size:16px;color:#8b4513;margin:16px 0;min-height:20px}
+#question{background:#fff;max-width:1000px;margin:auto;padding:25px;border-radius:10px;box-shadow:0 0 10px #00000026;font-size:clamp(1.1rem,3vw,1.5rem);min-height:120px;overflow-wrap:anywhere}
+#options{max-width:1000px;margin:20px auto}
+.option-btn{width:100%;text-align:left;padding:15px;margin:8px 0;font-size:clamp(1rem,2.5vw,1.25rem);border:0;border-radius:8px;background:#ddd;cursor:pointer}
+.option-btn:hover:not(:disabled){background:#ccc}
+.option-btn:disabled{cursor:not-allowed;opacity:1}
+.option-btn.selected{background:#555!important;color:white!important}
+button{padding:12px 25px;margin:5px;border:0;border-radius:8px;font-size:18px;cursor:pointer}
+button:disabled{background:#ccc!important;color:#666!important;cursor:not-allowed}
+#simpanBtn,#startBtn{background:#4caf50;color:white}
+#finishBtn{background:#f44336;color:white}
+#downloadBtn{background:#2196f3;color:white}
+#downloadPDFBtn{background:#673ab7;color:white}
+input{padding:10px;width:min(320px,90vw);font-size:18px;margin:5px;border:1px solid #aaa;border-radius:5px}
+.info-peserta{line-height:1.5;font-size:clamp(1rem,2.5vw,1.35rem)}
+.info-peserta p{margin:4px 0}
+.status{font-size:15px;min-height:22px;color:#444;margin:10px}
+#pesertaBox{margin:20px auto}
+footer{color:#666;font-size:13px;margin-top:25px}
+@media(max-width:600px){body{padding:12px}#question{padding:18px}button{font-size:16px;padding:11px 16px}}
+</style>
+</head>
+<body>
+<h1 ondblclick="adminLogin()" title="Klik dua kali untuk login admin">KUIS JARINGAN KOMPUTER</h1>
+<div id="timer" aria-live="polite">SIAP</div>
+<div id="question" aria-live="polite">Silakan isi identitas peserta terlebih dahulu.</div>
+<div id="options"></div>
+<div id="pesertaBox">
+  <h3>Identitas Peserta</h3>
+  <input type="text" id="namaPeserta" placeholder="Nama Lengkap" autocomplete="name" maxlength="120"><br>
+  <input type="text" id="nimPeserta" placeholder="NIM" maxlength="50"><br>
+  <input type="text" id="kelasPeserta" placeholder="Kelas" maxlength="80"><br>
+  <button id="simpanBtn" onclick="validasiPeserta()">Simpan Identitas</button>
+</div>
+<div>
+  <button id="startBtn" onclick="startQuiz()" disabled>Mulai</button>
+  <button id="finishBtn" onclick="finishQuiz()" disabled>Selesai</button>
+  <button id="downloadBtn" onclick="exportCSV()" disabled>Unduh CSV</button>
+  <button id="downloadPDFBtn" onclick="exportPDF()" disabled>Unduh PDF</button>
+</div>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+<footer>Terima Kasih</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+<script>
+'use strict';
+
+/* ============================================================
+   KONFIGURASI
+   ============================================================ */
+const adminPassword = 'PNUP2026';
+const QUESTION_TIME_SECONDS = 20;
+// GANTI dengan URL /exec dari deployment Apps Script yang BARU
+const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwAI7i1HmGS2bRel9iSIP65bitWookknbMNoNWCsushK9nk66IT-g4YDj2xFnnIu-iq/exec';
+
+// Konfigurasi penalti pelanggaran
+const PENALTY_START_AT = 1;    // pelanggaran ke berapa mulai kena penalti
+const PENALTY_PER_VIOLATION = 5; // poin yang dikurangi per pelanggaran
+const VIOLATION_DEBOUNCE_MS = 1500; // jeda minimum antar-pelanggaran (anti dobel)
+
+/* ============================================================
+   BANK SOAL
+   ============================================================ */
+const originalQuizData = [
+{
+
+    "question": "Sistem operasi yang digunakan pada router Cisco adalah :",
+    "options": [
+      "Windows Server",
+      "Linux Ubuntu",
+      "Cisco IOS",
+      "Android"
+    ],
+    "answer": "Cisco IOS"
+  },
+  {
+    "question": "Pengertian Routing Statis adalah :",
+    "options": [
+      "Routing yang dibuat otomatis oleh router",
+      "Routing yang dikonfigurasi secara manual oleh administrator",
+      "Routing yang menggunakan protokol RIP",
+      "Routing yang menggunakan algoritma AI"
+    ],
+    "answer": "Routing yang dikonfigurasi secara manual oleh administrator"
+  },
+  {
+    "question": "Pengertian Routing Dinamis adalah :",
+    "options": [
+      "Routing yang dikonfigurasi manual",
+      "Routing yang menggunakan tabel tetap",
+      "Routing yang dapat memperbarui tabel routing secara otomatis menggunakan protokol routing",
+      "Routing yang tidak membutuhkan router"
+    ],
+    "answer": "Routing yang dapat memperbarui tabel routing secara otomatis menggunakan protokol routing"
+  },
+  {
+    "question": "Perintah untuk membuat routing statis pada Cisco Router adalah :",
+    "options": [
+      "router rip",
+      "show ip route",
+      "ip route",
+      "enable"
+    ],
+    "answer": "ip route"
+  },
+  {
+    "question": "Perintah untuk masuk konfigurasi rip pada Cisco Router adalah :",
+    "options": [
+      "router rip",
+      "ip route",
+      "show running-config",
+      "hostname"
+    ],
+    "answer": "router rip"
+  },
+  {
+    "question": "Pada jaringan komputer, perangkat yang dianggap paling cerdas adalah :",
+    "options": [
+      "Hub",
+      "Repeater",
+      "Router",
+      "Kabel UTP"
+    ],
+    "answer": "Router"
+  },
+  {
+    "question": "Pada jaringan komputer, perangkat yang dianggap paling bodoh adalah :",
+    "options": [
+      "Hub",
+      "Router",
+      "Switch",
+      "Bridge"
+    ],
+    "answer": "Hub"
+  },
+  {
+    "question": "Perintah untuk memberi nama router menjadi RouterQ adalah :",
+    "options": [
+      "name RouterQ",
+      "hostname RouterQ",
+      "routername RouterQ",
+      "set RouterQ"
+    ],
+    "answer": "hostname RouterQ"
+  },
+  {
+    "question": "Perintah untuk memberikan pesan banner pada router adalah :",
+    "options": [
+      "message motd",
+      "banner motd",
+      "motd banner",
+      "show banner"
+    ],
+    "answer": "banner motd"
+  },
+  {
+    "question": "Perintah untuk mengetahui status interface router adalah :",
+    "options": [
+      "show interfaces",
+      "hostname",
+      "router rip",
+      "ip route"
+    ],
+    "answer": "show interfaces"
+  },
+  {
+    "question": "Perintah untuk menampilkan tabel routing pada router adalah :",
+    "options": [
+      "show route",
+      "display route",
+      "show ip route",
+      "ip route show"
+    ],
+    "answer": "show ip route"
+  },
+  {
+    "question": "Subnet mask 255.255.255.0 memiliki prefix :",
+    "options": [
+      "/8",
+      "/16",
+      "/24",
+      "/32"
+    ],
+    "answer": "/24"
+  },
+  {
+    "question": "Subnet mask 255.255.255.192 memiliki prefix :",
+    "options": [
+      "/24",
+      "/25",
+      "/26",
+      "/27"
+    ],
+    "answer": "/26"
+  },
+  {
+    "question": "Perintah untuk masuk ke mode Privileged EXEC dari User EXEC adalah :",
+    "options": [
+      "configure terminal",
+      "login",
+      "enable",
+      "exec"
+    ],
+    "answer": "enable"
+  },
+  {
+    "question": "Perintah untuk masuk ke mode konfigurasi global adalah :",
+    "options": [
+      "configure terminal",
+      "global config",
+      "enable",
+      "setup"
+    ],
+    "answer": "configure terminal"
+  },
+  {
+    "question": "Perintah untuk membuat password mode Privileged EXEC adalah :",
+    "options": [
+      "password enable",
+      "enable secret",
+      "line console",
+      "login password"
+    ],
+    "answer": "enable secret"
+  },
+
+  {
+  "question": "Standar IEEE 802.11b bekerja pada frekuensi :",
+  "options": [
+    "900 MHz",
+    "5.5 GHz",
+    "5 GHz",
+    "2.4 GHz"
+  ],
+  "answer": "2.4 GHz"
+},
+
+  {
+  "question": "Perangkat bridge bekerja pada layer OSI .... :",
+  "options": [
+    "Layer 1 (Physical)",
+    "Layer 2 (Data Link)",
+    "Layer 3 (Network)",
+    "Layer 4 (Transport)"
+  ],
+  "answer": "Layer 2 (Data Link)"
+},
+  
+{
+  "question": "Fungsi utama Hub dalam jaringan LAN adalah :",
+  "options": [
+    "Menghubungkan beberapa perangkat dalam satu jaringan LAN",
+    "Menghubungkan jaringan yang berbeda dan mengirim data ke port tertentu",
+    "Meneruskan paket berdasarkan IP Address",
+    "Membagi alamat IP secara otomatis"
+  ],
+  "answer": "Menghubungkan beberapa perangkat dalam satu jaringan LAN"
+},
+
+  {
+    "question": "Prompt pada mode Privileged EXEC Cisco Router adalah :",
+    "options": [
+      "Router(config)#",
+      "Router>",
+      "Router#",
+      "Router(config-if)#"
+    ],
+    "answer": "Router#"
+  },
+  {
+    "question": "Protokol routing yang termasuk Interior Routing adalah :",
+    "options": [
+      "IBGP",
+      "VPN",
+      "IGRP",
+      "IGR"
+    ],
+    "answer": "IGRP"
+  },
+  {
+    "question": "Protokol routing yang termasuk Exterior Routing  adalah :",
+    "options": [
+      "EPF",
+      "ERIP",
+      "EIGRP",
+      "EGP"
+    ],
+    "answer": "EGP"
+  },
+ 
+  {
+    "question": "Perangkat jaringan yang bekerja pada Layer 2 OSI dan meneruskan paket berdasarkan MAC Address adalah :",
+    "options": [
+      "Hub",
+      "Switch",
+      "Bridge",
+      "Router"
+    ],
+    "answer": "Switch"
+  },
+
+  
+    {
+    question:"Sebuah jaringan mempunyai netID : 139.135.0.0 dengan netmask : 255.255.224.0. Berapa jumlah subnet yang terbentuk? (Rumus CIDR : 2^x)",
+    options:[
+    "32",
+    "14",
+    "16",
+    "8"
+    ],
+    answer:"8"
+    },
+
+    {
+    question:"Sebuah jaringan mempunyai netID : 139.135.0.0 dengan netmask : 255.255.224.0. Berapa jumlah host per subnet yang terbentuk? (Rumus : 2^y - 2)",
+    options:[
+    "8190",
+    "6500",
+    "4094",
+    "16"
+    ],
+    answer:"8190"
+    },
+];
+
+/* ============================================================
+   STATE
+   ============================================================ */
+let quizData = [];
+let currentQuestion = 0;
+let score = 0;
+let timer = null;
+let timeLeft = QUESTION_TIME_SECONDS;
+let answered = false;
+let quizStarted = false;
+let quizFinished = false;
+let identitySaved = false;
+let namaPeserta = '';
+let nimPeserta = '';
+let kelasPeserta = '';
+let pelanggaran = 0;
+let dataTerkirim = false;
+
+// Nilai yang dihitung SEKALI saat finishQuiz, dipakai di semua tempat
+let nilaiAkhirFinal = 0;
+let nilaiDasarFinal = 0;
+let penaltiFinal = 0;
+
+// Anti-dobel pelanggaran
+let lastViolationAt = 0;
+
+/* ============================================================
+   DOM
+   ============================================================ */
+const questionDiv = document.getElementById('question');
+const optionsDiv = document.getElementById('options');
+const timerDiv = document.getElementById('timer');
+const statusDiv = document.getElementById('status');
+const startBtn = document.getElementById('startBtn');
+const finishBtn = document.getElementById('finishBtn');
+const downloadBtn = document.getElementById('downloadBtn');
+const downloadPDFBtn = document.getElementById('downloadPDFBtn');
+
+/* ============================================================
+   UTIL
+   ============================================================ */
+function setStatus(message) { statusDiv.textContent = message || ''; }
+
+function shuffleArray(array) {
+  for (let i = array.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [array[i], array[j]] = [array[j], array[i]];
+  }
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, ch => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[ch]));
+}
+
+function safeFilename(value) {
+  return String(value || 'hasil')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+    .trim() || 'hasil';
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = filename;
+  document.body.appendChild(link); link.click(); link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ============================================================
+   ANTI-CURANG: hitung pelanggaran saat pindah tab / blur
+   - Debounce agar visibilitychange + blur tidak dobel
+   - Hanya dihitung saat kuis berlangsung
+   ============================================================ */
+function catatPelanggaran() {
+  if (!quizStarted || quizFinished) return;
+  const now = Date.now();
+  if (now - lastViolationAt < VIOLATION_DEBOUNCE_MS) return;
+  lastViolationAt = now;
+  pelanggaran++;
+  updateTimerDisplay(); // langsung tampilkan
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) catatPelanggaran();
+});
+window.addEventListener('blur', catatPelanggaran);
+
+/* ============================================================
+   IDENTITAS PESERTA
+   ============================================================ */
+function validasiPeserta() {
+  if (quizStarted || quizFinished) return;
+  const nama = document.getElementById('namaPeserta').value.trim();
+  const nim = document.getElementById('nimPeserta').value.trim();
+  const kelas = document.getElementById('kelasPeserta').value.trim();
+  if (!nama || !nim || !kelas) {
+    alert('Nama, NIM, dan kelas wajib diisi.');
+    return;
+  }
+  namaPeserta = nama;
+  nimPeserta = nim;
+  kelasPeserta = kelas;
+  identitySaved = true;
+  document.getElementById('namaPeserta').disabled = true;
+  document.getElementById('nimPeserta').disabled = true;
+  document.getElementById('kelasPeserta').disabled = true;
+  document.getElementById('simpanBtn').disabled = true;
+  document.getElementById('pesertaBox').style.display = 'none';
+  startBtn.disabled = false;
+  questionDiv.innerHTML =
+    `<h3 style="color:green">✓ Identitas peserta berhasil disimpan</h3>
+     <div class="info-peserta">
+       <p><b>Nama:</b> ${escapeHTML(namaPeserta)}</p>
+       <p><b>NIM:</b> ${escapeHTML(nimPeserta)}</p>
+       <p><b>Kelas:</b> ${escapeHTML(kelasPeserta)}</p>
+     </div>
+     <p><b>Silakan tekan tombol MULAI.</b></p>`;
+  setStatus('Identitas tersimpan pada sesi browser ini.');
+}
+
+/* ============================================================
+   KUIS — SOAL & TIMER
+   ============================================================ */
+function loadQuestion() {
+  if (currentQuestion >= quizData.length) { showAllQuestionsDone(); return; }
+  answered = false;
+  const q = quizData[currentQuestion];
+  questionDiv.innerHTML =
+    `<b>Soal ${currentQuestion + 1} dari ${quizData.length}</b><br><br>${escapeHTML(q.question)}`;
+  optionsDiv.replaceChildren();
+  q.options.forEach((option, index) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'option-btn';
+    btn.textContent = `${String.fromCharCode(65 + index)}. ${option}`;
+    btn.addEventListener('click', () => checkAnswer(btn, option));
+    optionsDiv.appendChild(btn);
+  });
+  timeLeft = QUESTION_TIME_SECONDS;
+  updateTimerDisplay();
+}
+
+function updateTimerDisplay() {
+  timerDiv.textContent = `Waktu: ${timeLeft} detik | Pelanggaran: ${pelanggaran}`;
+}
+
+function stopTimer() {
+  if (timer !== null) { clearInterval(timer); timer = null; }
+}
+
+function disableCurrentOptions() {
+  optionsDiv.querySelectorAll('.option-btn').forEach(btn => { btn.disabled = true; });
+}
+
+function checkAnswer(button, selected) {
+  if (!quizStarted || answered || quizFinished) return;
+  answered = true;
+  stopTimer();
+
+  const correctAnswer = quizData[currentQuestion].answer;
+  if (selected === correctAnswer) score++;
+
+  disableCurrentOptions();
+  button.classList.add('selected');
+
+  window.setTimeout(() => { advanceQuestion(); }, 700);
+}
+
+function startQuestionTimer() {
+  stopTimer();
+  updateTimerDisplay();
+  timer = window.setInterval(() => {
+    if (!quizStarted || answered) { stopTimer(); return; }
+    timeLeft--;
+    updateTimerDisplay();
+    if (timeLeft <= 0) {
+      answered = true;
+      stopTimer();
+      disableCurrentOptions();
+      timerDiv.textContent = `Waktu habis | Pelanggaran: ${pelanggaran}`;
+      setStatus('Waktu untuk soal ini habis; jawaban dihitung salah.');
+      window.setTimeout(advanceQuestion, 400);
+    }
+  }, 1000);
+}
+
+function advanceQuestion() {
+  if (!quizStarted || quizFinished) return;
+  currentQuestion++;
+  if (currentQuestion >= quizData.length) { showAllQuestionsDone(); return; }
+  loadQuestion();
+  startQuestionTimer();
+}
+
+function showAllQuestionsDone() {
+  stopTimer();
+  quizStarted = false;
+  timerDiv.textContent = `SEMUA SOAL TELAH DIPROSES | Pelanggaran: ${pelanggaran}`;
+  questionDiv.innerHTML =
+    '<h3>Semua soal telah selesai.</h3><p>Silakan klik tombol SELESAI untuk menyimpan hasil.</p>';
+  optionsDiv.replaceChildren();
+  finishBtn.disabled = false;
+}
+
+function startQuiz() {
+  if (quizStarted || quizFinished || !identitySaved) return;
+  quizStarted = true;
+  score = 0;
+  pelanggaran = 0;
+  lastViolationAt = 0;
+  currentQuestion = 0;
+  timeLeft = QUESTION_TIME_SECONDS;
+  quizData = originalQuizData.map(q => ({...q, options: [...q.options]}));
+  shuffleArray(quizData);
+  quizData.forEach(q => shuffleArray(q.options));
+  startBtn.disabled = true;
+  finishBtn.disabled = true;
+  downloadBtn.disabled = true;
+  downloadPDFBtn.disabled = true;
+  setStatus('Kuis sedang berlangsung.');
+  loadQuestion();
+  startQuestionTimer();
+}
+
+/* ============================================================
+   PERHITUNGAN NILAI
+   - Dihitung sekali saat finishQuiz
+   - Logika penalti: pelanggaran ke-(PENALTY_START_AT+1) dst kena potongan
+     Contoh default (START_AT=1): 1 pelanggaran=0, 2=5, 3=10, dst.
+   ============================================================ */
+function hitungNilaiAkhir() {
+  const base = quizData.length
+    ? Math.round((score / quizData.length) * 100)
+    : 0;
+
+  let penalty = 0;
+  if (pelanggaran > PENALTY_START_AT) {
+    penalty = (pelanggaran - PENALTY_START_AT) * PENALTY_PER_VIOLATION;
+  }
+
+  const finalScore = Math.max(0, base - penalty);
+
+  console.log(
+    "Nilai Dasar:", base,
+    "| Pelanggaran:", pelanggaran,
+    "| Pengurangan:", penalty,
+    "| Nilai Akhir:", finalScore
+  );
+  return { base, penalty, finalScore };
+}
+
+function getFinalScore() {
+  // Fallback jika dipanggil sebelum finishQuiz
+  return nilaiAkhirFinal;
+}
+
+/* ============================================================
+   PENGIRIMAN KE GOOGLE SHEETS
+   - Tanpa no-cors agar response bisa dibaca
+   - Retry 3x dengan backoff
+   - Fallback simpan ke localStorage
+   ============================================================ */
+async function kirimKeGoogleSheet(retries = 3) {
+  const data = {
+    nama: namaPeserta,
+    nim: nimPeserta,
+    kelas: kelasPeserta,
+    benar: score,
+    total: quizData.length,
+    nilai: nilaiAkhirFinal,   // pakai nilai yang sudah dihitung sekali
+    pelanggaran: pelanggaran
+  };
+
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const response = await fetch(GOOGLE_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(data)
+      });
+
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const json = await response.json();
+
+      if (json.status === 'success' || json.status === 'duplicate') {
+        return { ok: true, message: json.message };
+      }
+      throw new Error(json.message || 'Server menolak data.');
+    } catch (err) {
+      console.warn(`Percobaan ${attempt} gagal:`, err.message);
+      if (attempt < retries) {
+        await new Promise(r => setTimeout(r, 1500 * attempt));
+      }
+    }
+  }
+
+  // Semua percobaan gagal → simpan lokal
+  try {
+    const pending = JSON.parse(localStorage.getItem('pendingQuizResults') || '[]');
+    pending.push({ ...data, waktu: new Date().toISOString() });
+    localStorage.setItem('pendingQuizResults', JSON.stringify(pending));
+  } catch (e) { /* ignore */ }
+
+  return {
+    ok: false,
+    message: 'Gagal mengirim ke server. Data disimpan lokal; hubungi dosen.'
+  };
+}
+
+/** Kirim ulang data lokal yang tertunda (dipanggil saat halaman dibuka) */
+async function kirimUlangPending() {
+  let pending;
+  try {
+    pending = JSON.parse(localStorage.getItem('pendingQuizResults') || '[]');
+  } catch { return; }
+  if (!pending.length) return;
+
+  const sisa = [];
+  for (const item of pending) {
+    try {
+      const response = await fetch(GOOGLE_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(item)
+      });
+      const json = await response.json();
+      if (json.status !== 'success' && json.status !== 'duplicate') {
+        sisa.push(item);
+      }
+    } catch {
+      sisa.push(item);
+    }
+  }
+  localStorage.setItem('pendingQuizResults', JSON.stringify(sisa));
+  if (pending.length !== sisa.length) {
+    setStatus(`${pending.length - sisa.length} data tertunda berhasil dikirim ulang.`);
+  }
+}
+
+/* ============================================================
+   EXPORT CSV / PDF
+   ============================================================ */
+function csvEscape(value) { return `"${String(value ?? '').replace(/"/g, '""')}"`; }
+
+function exportCSV() {
+  if (!quizFinished) return;
+  const rows = [
+    ['Nama','NIM','Kelas','JawabanBenar','TotalSoal','NilaiDasar','Pelanggaran','Penalti','NilaiAkhir'],
+    [namaPeserta, nimPeserta, kelasPeserta, score, quizData.length,
+     nilaiDasarFinal, pelanggaran, penaltiFinal, nilaiAkhirFinal]
+  ];
+  const csvContent = '\uFEFF' + rows.map(row => row.map(csvEscape).join(',')).join('\r\n');
+  const blob = new Blob([csvContent], {type:'text/csv;charset=utf-8;'});
+  downloadBlob(blob, `${safeFilename(nimPeserta)}_${safeFilename(namaPeserta)}.csv`);
+}
+
+function exportPDF() {
+  if (!quizFinished) return;
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    alert('Pustaka PDF belum tersedia. Periksa koneksi internet lalu muat ulang halaman.');
+    return;
+  }
+  const {jsPDF} = window.jspdf;
+  const doc = new jsPDF();
+  doc.setFontSize(16); doc.text('HASIL KUIS JARINGAN KOMPUTER', 20, 20);
+  doc.setFontSize(12);
+  doc.text(doc.splitTextToSize(`Nama: ${namaPeserta}`, 170), 20, 40);
+  doc.text(doc.splitTextToSize(`NIM: ${nimPeserta}`, 170), 20, 50);
+  doc.text(doc.splitTextToSize(`Kelas: ${kelasPeserta}`, 170), 20, 60);
+  doc.text(`Jawaban benar: ${score} dari ${quizData.length} soal`, 20, 80);
+  doc.text(`Nilai dasar: ${nilaiDasarFinal}`, 20, 90);
+  doc.text(`Pelanggaran: ${pelanggaran} (penalti: -${penaltiFinal})`, 20, 100);
+  doc.text(`Nilai akhir: ${nilaiAkhirFinal}`, 20, 115);
+  doc.save(`${safeFilename(nimPeserta)}_${safeFilename(namaPeserta)}.pdf`);
+}
+
+/* ============================================================
+   SELESAI
+   ============================================================ */
+async function finishQuiz() {
+  if (quizFinished || quizStarted || !quizData.length ||
+      currentQuestion < quizData.length) return;
+
+  stopTimer();
+  quizFinished = true;
+  finishBtn.disabled = true;
+  startBtn.disabled = true;
+  downloadBtn.disabled = false;
+  downloadPDFBtn.disabled = false;
+  optionsDiv.replaceChildren();
+  timerDiv.textContent = 'KUIS SELESAI';
+
+  // Hitung nilai SEKALI dan simpan
+  const hasil = hitungNilaiAkhir();
+  nilaiDasarFinal = hasil.base;
+  penaltiFinal = hasil.penalty;
+  nilaiAkhirFinal = hasil.finalScore;
+
+  questionDiv.innerHTML =
+    `<h2>Terima Kasih</h2>
+     <p><b>Nama:</b> ${escapeHTML(namaPeserta)}</p>
+     <p><b>NIM:</b> ${escapeHTML(nimPeserta)}</p>
+     <p><b>Kelas:</b> ${escapeHTML(kelasPeserta)}</p>
+     <h3>Jawaban benar: ${score} dari ${quizData.length} soal</h3>
+     <p>Nilai dasar: ${nilaiDasarFinal}</p>
+     <p>Pelanggaran: ${pelanggaran} (penalti: -${penaltiFinal})</p>
+     <h1 style="color:blue">Nilai Akhir: ${nilaiAkhirFinal}</h1>
+     <hr><p>Silakan menghubungi dosen untuk penginputan nilai.</p>`;
+
+  beep();
+
+  if (dataTerkirim) {
+    setStatus('Data sudah dikirim sebelumnya.');
+    return;
+  }
+  setStatus('Mengirim hasil ke Google Sheets...');
+  const result = await kirimKeGoogleSheet();
+  dataTerkirim = result.ok;
+  setStatus(result.message);
+  if (!result.ok) {
+    alert('⚠️ Hasil gagal dikirim ke server.\nData disimpan di browser ini dan akan dikirim ulang saat halaman dibuka kembali.\n\nSilakan hubungi dosen jika masalah berlanjut.');
+  }
+}
+
+function beep() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    const audioContext = new AudioContextClass();
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    oscillator.frequency.value = 880;
+    gain.gain.value = 0.08;
+    oscillator.connect(gain); gain.connect(audioContext.destination);
+    oscillator.start(); oscillator.stop(audioContext.currentTime + 0.25);
+    oscillator.onended = () => audioContext.close();
+  } catch (error) { console.warn('Audio tidak dapat diputar:', error); }
+}
+
+/* ============================================================
+   ADMIN — reset sesi
+   ============================================================ */
+function resetForNextParticipant() {
+  stopTimer();
+  quizData = [];
+  currentQuestion = 0;
+  score = 0;
+  pelanggaran = 0;
+  lastViolationAt = 0;
+  timeLeft = QUESTION_TIME_SECONDS;
+  answered = false;
+  quizStarted = false;
+  quizFinished = false;
+  identitySaved = false;
+  dataTerkirim = false;
+  namaPeserta = ''; nimPeserta = ''; kelasPeserta = '';
+  nilaiAkhirFinal = 0;
+  nilaiDasarFinal = 0;
+  penaltiFinal = 0;
+  ['namaPeserta','nimPeserta','kelasPeserta'].forEach(id => {
+    const el = document.getElementById(id);
+    el.value = ''; el.disabled = false;
+  });
+  document.getElementById('pesertaBox').style.display = 'block';
+  document.getElementById('simpanBtn').disabled = false;
+  startBtn.disabled = true; finishBtn.disabled = true;
+  downloadBtn.disabled = true; downloadPDFBtn.disabled = true;
+  optionsDiv.replaceChildren();
+  questionDiv.textContent = 'Silakan isi identitas peserta berikutnya.';
+  timerDiv.textContent = 'SIAP';
+  setStatus('Sesi sebelumnya telah direset.');
+}
+
+function adminLogin() {
+  const password = prompt('Masukkan password admin');
+  if (password === null) return;
+  if (password === adminPassword) {
+    resetForNextParticipant();
+    alert('Login admin berhasil. Identitas peserta baru dapat diisi.');
+  } else {
+    alert('Password salah.');
+  }
+}
+
+/* ============================================================
+   INIT — coba kirim ulang data tertunda
+   ============================================================ */
+window.addEventListener('load', () => {
+  kirimUlangPending();
+});
+</script>
+</body>
+</html>
